@@ -85,8 +85,8 @@ const APP_CONFIG = {
     enabled: true,
     menuLabel: "마케팅 자료",
     // Azure Portal > 앱 등록 에서 만든 앱의 '애플리케이션(클라이언트) ID'와 '디렉터리(테넌트) ID'
-    msClientId: "",
-    msTenantId: "",
+    msClientId: "47ea2c4a-50b7-4e58-a791-72cd29496ac1",
+    msTenantId: "a3bf8929-c156-4dc3-8735-103c781373ea",
     // OneDrive에서 폴더 우클릭 > 공유 > '링크 복사'로 받은 링크 (가장 확실한 방법, 있으면 이걸 먼저 씀)
     sharingLink: "",
     // 브라우저 주소창의 폴더 주소 (sharingLink가 없을 때 사용)
