@@ -1,6 +1,7 @@
 function renderEquipment(container) {
-  const sales = Store.sales;
-  if (!sales.length) {
+  const eqRegion = AppState.equipRegion || "all";
+  const sales = filterByRegion(Store.sales, eqRegion);
+  if (!Store.sales.length) {
     container.innerHTML = '<div class="empty-note">매출 데이터가 없습니다.</div>';
     return;
   }
@@ -30,6 +31,15 @@ function renderEquipment(container) {
       </div>
     </div>
 
+    <div class="region-bar" id="eqRegionBar">
+      <span class="text-mute" style="font-size:12.5px;font-weight:600">🌏 구분</span>
+      <div class="pill-group">
+        <button class="chip-btn" data-region="all">전체</button>
+        <button class="chip-btn" data-region="국내">국내</button>
+        <button class="chip-btn" data-region="해외">해외</button>
+      </div>
+    </div>
+
     <div class="kpi-band" id="eqKpiGrid"></div>
 
     <div class="section-title">거래처별 ${APP_CONFIG.productLabel} 판매 현황 <span class="text-faint" style="font-weight:400;font-size:12px">행을 클릭하면 상세 거래내역을 볼 수 있어요</span></div>
@@ -40,6 +50,10 @@ function renderEquipment(container) {
   `;
 
   wireRangeControls(container, range, (r) => { AppState.equipRange = r; renderEquipment(container); }, "eq");
+  container.querySelectorAll("#eqRegionBar .chip-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.region === eqRegion);
+    b.addEventListener("click", () => { AppState.equipRegion = b.dataset.region; renderEquipment(container); });
+  });
 
   const byCustomer = computeEquipmentSalesByCustomer(sales, range);
   const byModel = computeEquipmentModelBreakdown(sales, range);

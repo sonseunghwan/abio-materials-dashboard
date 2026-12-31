@@ -56,9 +56,14 @@ const APP_CONFIG = {
   // 종합·매출 분석 화면은 '재고 관리'에 있는 품목(품번 기준)만 집계합니다.
   // 재고가 아직 없으면 품번에 이 글자가 들어간 품목으로 대신 거릅니다.
   coreSalesCodePattern: "PA",
+  // false: 업로드한 매출 파일(영업팀 매출처별 매출현황) 전체를 종합 · 매출 분석에 그대로 씁니다.
+  // true : 위 규칙대로 '재고 관리' 품목만 집계합니다.
+  coreSalesOnly: false,
 
   // ---- 채널 메뉴 (5본부 · 에스테틱샵) ----
   division5Prefix: "5본부",
+  // true: '5본부 판매현황'에 업로드한 매출 파일의 모든 거래처를 보여줍니다 (매출처별 매출현황 기준).
+  division5AllCustomers: true,
   // 고객명으로 거래처 유형을 나누는 규칙 (위에서부터 먼저 맞는 것). 해외는 거래구분 T/T 또는 원화 외 통화로 판단.
   customerTypeRules: [
     { type: "온라인몰", pattern: "온라인" },

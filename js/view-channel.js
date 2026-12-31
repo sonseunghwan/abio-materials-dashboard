@@ -11,9 +11,10 @@ const CHANNELS = {
   division5: {
     eyebrow: "DIVISION 5",
     title: () => `🌐 ${APP_CONFIG.division5Prefix || "5본부"} 판매현황`,
-    sub: "5본부 전체 거래처 · 해외 / 병원 / 에스테틱샵 / 온라인 / 국내 유통으로 구분",
-    rows: () => Store.salesAll.filter(r => r.division === (APP_CONFIG.division5Prefix || "5본부")),
-    facet: "type"
+    sub: APP_CONFIG.division5AllCustomers ? "매출처별 매출현황 전체 거래처 · 국내 / 해외 구분, 국내는 병원 / 에스테틱샵 / 온라인 / 국내 유통으로 세분" : "5본부 전체 거래처 · 해외 / 병원 / 에스테틱샵 / 온라인 / 국내 유통으로 구분",
+    rows: () => APP_CONFIG.division5AllCustomers ? Store.salesAll : Store.salesAll.filter(r => r.division === (APP_CONFIG.division5Prefix || "5본부")),
+    facet: "type",
+    regionToggle: true
   },
   shops: {
     eyebrow: "AESTHETIC SHOPS",
@@ -43,15 +44,21 @@ function addMonths(ym, n) { const [y, m] = ym.split("-").map(Number); const d = 
 
 function renderChannel(container, key) {
   const cfg = CHANNELS[key];
-  const base = cfg.rows();
+  const baseAll = cfg.rows();
+  let base = baseAll;
   if (!base.length) {
     container.innerHTML = `<div class="page-lede"><div><div class="page-lede-eyebrow">${cfg.eyebrow}</div><div class="page-lede-title">${cfg.title()}</div></div></div>
       <div class="empty-note">해당 거래처의 매출 데이터가 없습니다. 관리자가 '데이터 업로드'에서 매출마감현황을 올리면 표시됩니다.</div>`;
     return;
   }
   const st = channelState(key, base);
+  if (cfg.regionToggle) {
+    st.region = st.region || "all";
+    base = filterByRegion(baseAll, st.region);
+    if (!base.length) { st.region = "all"; base = baseAll; }
+  }
   const allMonths = [...new Set(base.map(r => r.sale_date.slice(0, 7)))].sort();
-  const coreCodes = new Set(Store.sales.map(r => r.item_code).filter(Boolean));
+  const coreCodes = new Set((Store.coreSales || Store.sales).map(r => r.item_code).filter(Boolean));
 
   // 기간 · 범위 필터 (facet 필터 전)
   let scoped = base.filter(r => r.sale_date >= `${st.from}-01` && r.sale_date <= monthEnd(st.to));
@@ -109,6 +116,17 @@ function renderChannel(container, key) {
         <button class="chip-btn ${st.scope === "core" ? "active" : ""}" data-scope="core">재고관리 품목만</button>
       </div>
     </div>
+
+    ${cfg.regionToggle ? (() => {
+      const inPeriod = baseAll.filter(r => r.sale_date >= `${st.from}-01` && r.sale_date <= monthEnd(st.to) && (st.scope !== "core" || coreCodes.has(r.item_code)));
+      const amt = (reg) => sumAmount(reg === "all" ? inPeriod : inPeriod.filter(r => r.region === reg));
+      const btn = (reg, label, color) => `<button class="chip-btn ${st.region === reg ? "active" : ""}" data-region="${reg}">${color ? `<i class="ch-dot" style="background:${color}"></i>` : ""}${label} <span class="ch-facet-amt">${fmtWon(amt(reg))}</span></button>`;
+      return `<div class="region-bar" id="chRegion" style="margin-top:4px">
+        <span class="text-mute" style="font-size:12.5px;font-weight:600">🌏 구분</span>
+        <div class="pill-group">${btn("all", "전체")}${btn("국내", "국내", "#2f6fed")}${btn("해외", "해외", "#0d9488")}</div>
+        <span class="text-faint" style="font-size:11.5px">해외 = 수출 거래처 · 국내 = 병·의원 + 국내 거래처</span>
+      </div>`;
+    })() : ""}
 
     <div class="pill-group ch-facets" id="chFacets">
       <button class="chip-btn ${!st.facet ? "active" : ""}" data-facet="">전체 <span class="ch-facet-amt">${fmtWon(sumAmount(scoped))}</span></button>
@@ -182,6 +200,7 @@ function renderChannel(container, key) {
     rerender();
   }));
   container.querySelectorAll("#chScope [data-scope]").forEach(b => b.addEventListener("click", () => { st.scope = b.dataset.scope; rerender(); }));
+  container.querySelectorAll("#chRegion [data-region]").forEach(b => b.addEventListener("click", () => { st.region = b.dataset.region; st.facet = ""; rerender(); }));
   container.querySelectorAll("#chFacets [data-facet]").forEach(b => b.addEventListener("click", () => { st.facet = b.dataset.facet; rerender(); }));
 
   // ---- 차트

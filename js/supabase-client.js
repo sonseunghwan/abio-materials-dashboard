@@ -297,7 +297,7 @@ async function fetchAllRows(table, columns = "*", pageSize = 1000) {
 }
 
 async function loadAllData(force = false) {
-  const cacheKey = APP_CONFIG.cacheKey + "_v2";
+  const cacheKey = APP_CONFIG.cacheKey + "_v3";
   if (!force) {
     try {
       const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
@@ -348,7 +348,16 @@ function brandOfSale(r) {
   return first || "기타";
 }
 
+// 국내 / 해외 구분: 매출처별 매출현황의 '구분'(수출 · 병·의원 · 국내)이 있으면 그것을 따르고,
+// 없으면 거래구분 T/T 또는 원화 외 통화를 해외로 봅니다.
+function regionOf(r) {
+  if (r.sales_group) return r.sales_group === "수출" ? "해외" : "국내";
+  return (r.trade_type === "T/T" || (r.fx_currency && r.fx_currency !== "KRW")) ? "해외" : "국내";
+}
+
 function customerTypeOf(r) {
+  if (r.sales_group === "수출") return "해외";
+  if (r.sales_group === "병·의원") return "병원·의원";
   const name = r.customer || "";
   const excluded = _SHOP_EXCLUDE.some(n => name.includes(n));
   if (!excluded && _SHOP_INCLUDE.some(n => name.includes(n))) return "에스테틱샵";
@@ -356,7 +365,7 @@ function customerTypeOf(r) {
     if (rule.type === "에스테틱샵") continue;
     if (rule.type === "온라인몰" && rule.re.test(name)) return rule.type;
   }
-  if (r.trade_type === "T/T" || (r.fx_currency && r.fx_currency !== "KRW")) return "해외";
+  if (!r.sales_group && regionOf(r) === "해외") return "해외";
   for (const rule of _CUST_RULES) {
     if (rule.type === "온라인몰") continue;
     if (rule.type === "에스테틱샵" && excluded) continue;
@@ -368,16 +377,27 @@ function customerTypeOf(r) {
 
 function prepareSalesData() {
   const raw = Store._rawSales || [];
-  const enriched = raw.map(r => ({ ...r, brand: brandOfSale(r), customer_type: customerTypeOf(r) }));
+  const enriched = raw.map(r => ({ ...r, brand: brandOfSale(r), customer_type: customerTypeOf(r), region: regionOf(r) }));
   Store.salesAll = enriched;
   const codes = new Set((Store.inventory || []).map(i => i.item_code).filter(Boolean));
   const pattern = APP_CONFIG.coreSalesCodePattern ? new RegExp(APP_CONFIG.coreSalesCodePattern) : null;
   const hasCodes = enriched.some(r => r.item_code);
-  Store.sales = !hasCodes ? enriched
-    : codes.size ? enriched.filter(r => codes.has(r.item_code))
-    : pattern ? enriched.filter(r => pattern.test(r.item_code || "")) : enriched;
-  Store.coreFilterLabel = !hasCodes ? "" : codes.size ? `재고 관리 품목 ${codes.size}종 기준` : (pattern ? `품번 '${APP_CONFIG.coreSalesCodePattern}' 품목 기준` : "");
+  const isCore = (r) => codes.size ? codes.has(r.item_code) : (pattern ? pattern.test(r.item_code || "") : true);
+  Store.coreSales = !hasCodes ? enriched : enriched.filter(isCore);
+  // coreSalesOnly 가 false 이면 업로드한 매출 파일 전체(모든 품목)를 종합 · 매출 분석에 씁니다.
+  if (APP_CONFIG.coreSalesOnly === false) {
+    Store.sales = enriched;
+    Store.coreFilterLabel = "";
+  } else {
+    Store.sales = Store.coreSales;
+    Store.coreFilterLabel = !hasCodes ? "" : codes.size ? `재고 관리 품목 ${codes.size}종 기준` : (pattern ? `품번 '${APP_CONFIG.coreSalesCodePattern}' 품목 기준` : "");
+  }
   if (typeof _matchCache !== "undefined") _matchCache = null;
+}
+
+// 국내 / 해외 필터 (region: "all" | "국내" | "해외")
+function filterByRegion(rows, region) {
+  return (!region || region === "all") ? rows : rows.filter(r => r.region === region);
 }
 
 async function loadProfile(userId) {

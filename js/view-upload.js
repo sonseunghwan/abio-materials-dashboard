@@ -399,7 +399,31 @@ async function handleErpInventoryUpload(file, logId) {
 
 
 // ==================== ERP 매출마감현황 형식 (에이바이오) ====================
+// '매출처별 매출현황' 시트(본부 / 매출처 / 구분 열)가 있으면 거래처별 구분(수출 · 병·의원 · 국내)을 읽어 둡니다.
+function readSalesGroupMap(wb) {
+  const map = new Map();
+  for (const sheetName of wb.SheetNames) {
+    const arr = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: null, raw: true });
+    for (let i = 0; i < Math.min(arr.length, 10); i++) {
+      const hdr = (arr[i] || []).map(cleanText);
+      const cCust = hdr.indexOf("매출처"), cGrp = hdr.indexOf("구분"), cDiv = hdr.indexOf("본부");
+      if (cCust === -1 || cGrp === -1) continue;
+      for (let j = i + 1; j < arr.length; j++) {
+        const r = arr[j] || [];
+        const name = cleanText(r[cCust]), grp = cleanText(r[cGrp]);
+        if (!name || !grp) continue;
+        const div = cDiv === -1 ? "" : cleanText(r[cDiv]);
+        map.set(`${/^\d+본부$/.test(div) ? div : "-"}|${name}`, grp);
+        if (!map.has(`*|${name}`)) map.set(`*|${name}`, grp);
+      }
+      break;
+    }
+  }
+  return map;
+}
+
 function parseErpSalesWorkbook(wb) {
+  const groupMap = readSalesGroupMap(wb);
   for (const sheetName of wb.SheetNames) {
     const arr = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: null, raw: true });
     let hIdx = -1, col = {};
@@ -447,10 +471,11 @@ function parseErpSalesWorkbook(wb) {
         fx_amount: toNum(get(r, "외화금액")),
         trade_type: cleanText(get(r, "거래구분")) || null,
         account_type: cleanText(get(r, "계정구분")) || null,
-        note: notes || null
+        note: notes || null,
+        sales_group: groupMap.get(`${m ? m[1] : "-"}|${(m ? m[2] : custRaw)}`) || groupMap.get(`*|${(m ? m[2] : custRaw)}`) || null
       });
     }
-    return { sheetName, rows, skipped };
+    return { sheetName, rows, skipped, grouped: rows.filter(r => r.sales_group).length };
   }
   return null;
 }
@@ -468,6 +493,7 @@ async function handleErpSalesUpload(file, logId) {
     const start = dates[0], end = dates[dates.length - 1];
     const total = rows.reduce((a, r) => a + (r.supply_amount || 0), 0);
     logTo(logId, `${fmtNum(rows.length)}건 · ${start} ~ ${end} · 공급가 합계 ${fmtWon(total)} (합계행 등 ${parsed.skipped}행 제외)`);
+    if (parsed.grouped) logTo(logId, `매출처별 구분(수출 · 병·의원 · 국내) 적용: ${fmtNum(parsed.grouped)}건 — 해외 = 수출, 국내 = 병·의원 + 국내`);
     logTo(logId, `기존 ${start} ~ ${end} 매출을 이 파일로 교체합니다...`);
     const { error: delErr } = await sb.from("sales").delete().gte("sale_date", start).lte("sale_date", end);
     if (delErr) { logTo(logId, "기존 데이터 정리 오류: " + delErr.message); return; }

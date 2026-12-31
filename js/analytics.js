@@ -422,7 +422,7 @@ function computeLast12MonthsTrend(sales, endDate) {
   const buckets = [];
   for (let i = 11; i >= 0; i--) {
     const d = new Date(end.getFullYear(), end.getMonth() - i, 1);
-    buckets.push({ key: d.toISOString().slice(0, 7), revenue: 0, qty: 0 });
+    buckets.push({ key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, revenue: 0, qty: 0 });
   }
   const idx = new Map(buckets.map((b, i) => [b.key, i]));
   for (const r of sales) {
@@ -439,8 +439,9 @@ function computeRecentMonthDetail(sales) {
   const latest = latestDataDateFromSales(sales);
   const mKey = latest.toISOString().slice(0, 7);
   const y = latest.getFullYear(), m = latest.getMonth();
-  const prevMKey = new Date(y, m - 1, 1).toISOString().slice(0, 7);
-  const prevYearMKey = new Date(y - 1, m, 1).toISOString().slice(0, 7);
+  const _ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const prevMKey = _ym(new Date(y, m - 1, 1));
+  const prevYearMKey = _ym(new Date(y - 1, m, 1));
 
   const cur = sales.filter(r => monthKey(r.sale_date) === mKey);
   const prevMonth = sales.filter(r => monthKey(r.sale_date) === prevMKey);

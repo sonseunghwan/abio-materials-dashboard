@@ -1,6 +1,10 @@
+const REGION_COLOR = { "국내": "#2f6fed", "해외": "#0d9488" };
+
 function renderSales(container) {
-  const sales = Store.sales;
-  if (!sales.length) {
+  const allSales = Store.sales;
+  const region = AppState.salesRegion || "all";
+  const sales = filterByRegion(allSales, region);
+  if (!allSales.length) {
     container.innerHTML = '<div class="empty-note">매출 데이터가 없습니다.</div>';
     return;
   }
@@ -13,7 +17,7 @@ function renderSales(container) {
       <div>
         <div class="page-lede-eyebrow">A-BIO MATERIALS SALES</div>
         <div class="page-lede-title">🔍 매출 분석 심층</div>
-        <div class="page-lede-sub">제품별 랭킹 · 거래처별 · 담당자별 · 급성장/급감 품목</div>
+        <div class="page-lede-sub">국내 · 해외 구분 · 제품별 랭킹 · 거래처별 · 담당자별 · 급성장/급감 품목</div>
       </div>
       <div class="page-lede-meta">기준일 ${latestDataDate().toISOString().slice(0, 10)}</div>
     </div>
@@ -31,7 +35,24 @@ function renderSales(container) {
       </div>
     </div>
 
-    <div class="section-title">최근 12개월 매출 추이</div>
+    <div class="region-bar" id="saRegionBar">
+      <span class="text-mute" style="font-size:12.5px;font-weight:600">🌏 구분</span>
+      <div class="pill-group">
+        <button class="chip-btn" data-region="all">전체</button>
+        <button class="chip-btn" data-region="국내">국내</button>
+        <button class="chip-btn" data-region="해외">해외</button>
+      </div>
+      <span class="text-faint" style="font-size:11.5px">해외 = 수출 거래처 · 국내 = 병·의원 + 국내 거래처 (매출처별 매출현황 '구분' 기준)</span>
+    </div>
+
+    <div class="section-title">국내 · 해외 매출 구분 <span class="text-faint" style="font-weight:400;font-size:12px">선택 기간 · 전년 동기 대비</span></div>
+    <div class="region-split" id="saRegionSplit"></div>
+    <div class="card chart-card" style="margin-top:14px">
+      <div class="chart-card-title" style="margin-bottom:6px">최근 12개월 국내 · 해외 월별 매출</div>
+      <div class="chart-box sm"><canvas id="saRegionChart"></canvas></div>
+    </div>
+
+    <div class="section-title">최근 12개월 매출 추이 ${region === "all" ? "" : `<span class="region-chip" style="--c:${REGION_COLOR[region]}">${region}</span>`}</div>
     <div class="card chart-card">
       <div class="chart-box sm"><canvas id="saTrendChart"></canvas></div>
     </div>
@@ -57,6 +78,13 @@ function renderSales(container) {
   `;
 
   wireRangeControls(container, range, (r) => { AppState.salesRange = r; renderSales(container); }, "sa");
+
+  container.querySelectorAll("#saRegionBar .chip-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.region === region);
+    b.addEventListener("click", () => { AppState.salesRegion = b.dataset.region; renderSales(container); });
+  });
+  renderRegionSplit(document.getElementById("saRegionSplit"), allSales, range, container);
+  renderRegionMonthlyChart("saRegionChart", allSales, range.end);
 
   container.querySelectorAll("#saTabbar .chip-btn").forEach(b => {
     b.classList.toggle("active", b.dataset.tab === tab);
@@ -164,9 +192,10 @@ function exportSalesTableCsv(tab, sales, range, prevRange, term) {
   } else if (tab === "customer") {
     let rows = computeCustomerAnalysis(sales, range, prevRange).ranking;
     if (term) rows = rows.filter(r => r.key.toLowerCase().includes(term));
+    const rmap = new Map(); for (const r of sales) { const k = r.customer || "(미지정)"; if (!rmap.has(k)) rmap.set(k, r.region); }
     exportCsv(`매출_거래처별_${range.start}_${range.end}.csv`,
-      ["순위", "거래처", "올해매출", "작년매출", "매출증감(%)", "비중(%)", "거래건수", "건당평균"],
-      rows.map(r => [r.rank, r.key, Math.round(r.revenue), Math.round(r.prevRevenue), r.growth === null ? "" : r.growth.toFixed(1), r.share.toFixed(1), r.count, Math.round(r.count > 0 ? r.revenue / r.count : 0)]));
+      ["순위", "거래처", "구분", "올해매출", "작년매출", "매출증감(%)", "비중(%)", "거래건수", "건당평균"],
+      rows.map(r => [r.rank, r.key, rmap.get(r.key) || "", Math.round(r.revenue), Math.round(r.prevRevenue), r.growth === null ? "" : r.growth.toFixed(1), r.share.toFixed(1), r.count, Math.round(r.count > 0 ? r.revenue / r.count : 0)]));
   } else {
     let rows = computeManagerPerformance(sales, range, prevRange);
     if (term) rows = rows.filter(r => r.key.toLowerCase().includes(term));
@@ -262,13 +291,16 @@ function renderSalesTable(tab, sales, range, prevRange, search) {
     let rows = cust.ranking;
     if (term) rows = rows.filter(r => r.key.toLowerCase().includes(term));
     const lastPurchaseMap = computeCustomerLastPurchase(sales);
+    const regionMap = new Map();
+    for (const r of sales) { const k = r.customer || "(미지정)"; if (!regionMap.has(k)) regionMap.set(k, r.region); }
     wrap.innerHTML = `
       <table class="data-table">
-        <thead><tr><th>순위</th><th>거래처</th><th class="num">올해 매출</th><th class="num">작년 매출</th><th class="num">증감</th><th class="num">비중</th><th class="num">거래건수</th><th class="num">건당 평균</th><th>최근 구매일</th></tr></thead>
+        <thead><tr><th>순위</th><th>거래처</th><th>구분</th><th class="num">올해 매출</th><th class="num">작년 매출</th><th class="num">증감</th><th class="num">비중</th><th class="num">거래건수</th><th class="num">건당 평균</th><th>최근 구매일</th></tr></thead>
         <tbody>${rows.map(r => `
           <tr class="clickable-row" data-item="${escapeHtml(r.key)}">
             <td><span class="rank-badge ${r.rank <= 3 ? "top3" : ""}">${r.rank}</span></td>
             <td>${escapeHtml(r.key)}</td>
+            <td>${regionMap.get(r.key) ? `<span class="region-chip" style="--c:${REGION_COLOR[regionMap.get(r.key)]}">${regionMap.get(r.key)}</span>` : "-"}</td>
             <td class="num">${fmtWon(r.revenue)}</td>
             <td class="num text-faint">${fmtWon(r.prevRevenue)}</td>
             <td class="num">${deltaTag(r.growth)}</td>
@@ -313,4 +345,77 @@ function renderSalesTable(tab, sales, range, prevRange, search) {
       });
     });
   }
+}
+
+
+// ---------- 국내 / 해외 구분 ----------
+function renderRegionSplit(el, allSales, range, container) {
+  const prevRange = shiftRangeOneYearBack(range.start, range.end);
+  const cur = filterByRange(allSales, range.start, range.end);
+  const prev = filterByRange(allSales, prevRange.start, prevRange.end);
+  const total = sumAmount(cur);
+  const months = new Set(cur.map(r => monthKey(r.sale_date))).size || 1;
+  const card = (reg) => {
+    const c = cur.filter(r => r.region === reg), p = prev.filter(r => r.region === reg);
+    const rev = sumAmount(c), prevRev = sumAmount(p);
+    const growth = prevRev > 0 ? ((rev - prevRev) / prevRev) * 100 : null;
+    const byCust = groupSum(c, "customer");
+    const share = total ? (rev / total) * 100 : 0;
+    return `
+      <div class="card card-pad region-card" style="--c:${REGION_COLOR[reg]}">
+        <div class="region-card-head">
+          <span class="region-chip" style="--c:${REGION_COLOR[reg]}">${reg}</span>
+          <span class="text-faint" style="font-size:11.5px">${reg === "해외" ? "수출 거래처" : "병·의원 + 국내 거래처"}</span>
+          <button class="btn btn-ghost btn-sm region-only" data-region="${reg}">${reg}만 보기 →</button>
+        </div>
+        <div class="region-card-main">
+          <div><div class="kpi-label">기간 매출</div><div class="kpi-value">${fmtWon(rev)}</div><div class="kpi-sub">전체의 ${share.toFixed(1)}% · ${deltaTag(growth)}</div></div>
+          <div><div class="kpi-label">거래처</div><div class="kpi-value">${fmtNum(byCust.length)}곳</div><div class="kpi-sub">월평균 ${fmtWon(rev / months)}</div></div>
+        </div>
+        <div class="region-share-track"><div class="region-share-fill" style="width:${Math.max(0, Math.min(share, 100))}%"></div></div>
+        <div class="kpi-label" style="margin:12px 0 4px">TOP 5 거래처</div>
+        ${byCust.slice(0, 5).map((x, i) => `
+          <div class="region-top-row clickable-row" data-cust="${escapeHtml(x.key)}">
+            <span class="text-faint" style="width:16px">${i + 1}</span>
+            <span class="region-top-name">${escapeHtml(x.key)}</span>
+            <span class="num">${fmtWon(x.revenue)}</span>
+          </div>`).join("") || '<div class="empty-note">해당 기간 매출 없음</div>'}
+      </div>`;
+  };
+  el.innerHTML = card("국내") + card("해외");
+  el.querySelectorAll(".region-only").forEach(b => b.addEventListener("click", () => { AppState.salesRegion = b.dataset.region; renderSales(container); }));
+  el.querySelectorAll(".region-top-row").forEach(row => row.addEventListener("click", () => {
+    const name = row.dataset.cust;
+    openSalesDetailModal(name, cur.filter(r => (r.customer || "(미지정)") === name), { subtitle: `${range.start} ~ ${range.end}` });
+  }));
+}
+
+function renderRegionMonthlyChart(canvasId, allSales, endDate) {
+  destroyChart(canvasId);
+  const ctx = document.getElementById(canvasId);
+  if (!ctx) return;
+  const dom = computeLast12MonthsTrend(allSales.filter(r => r.region === "국내"), endDate);
+  const ovs = computeLast12MonthsTrend(allSales.filter(r => r.region === "해외"), endDate);
+  _chartRegistry[canvasId] = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: dom.map(b => b.key),
+      datasets: [
+        { label: "국내", data: dom.map(b => b.revenue), backgroundColor: REGION_COLOR["국내"], borderRadius: 3, maxBarThickness: 26, stack: "s" },
+        { label: "해외", data: ovs.map(b => b.revenue), backgroundColor: REGION_COLOR["해외"], borderRadius: 3, maxBarThickness: 26, stack: "s" }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: true, position: "top", align: "end", labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true } },
+        tooltip: { callbacks: { label: (it) => it.dataset.label + ": " + fmtWon(it.parsed.y), footer: (items) => "합계: " + fmtWon(items.reduce((a, i) => a + i.parsed.y, 0)) } }
+      },
+      scales: {
+        x: { stacked: true, grid: { display: false } },
+        y: { stacked: true, grid: { color: CHART_COLORS.grid }, ticks: { callback: (v) => fmtWon(v) } }
+      }
+    }
+  });
 }
