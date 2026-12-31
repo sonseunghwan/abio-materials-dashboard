@@ -297,7 +297,7 @@ async function fetchAllRows(table, columns = "*", pageSize = 1000) {
 }
 
 async function loadAllData(force = false) {
-  const cacheKey = APP_CONFIG.cacheKey + "_v3";
+  const cacheKey = APP_CONFIG.cacheKey + "_v4";
   if (!force) {
     try {
       const cached = JSON.parse(localStorage.getItem(cacheKey) || "null");
@@ -308,6 +308,7 @@ async function loadAllData(force = false) {
         Store.inventoryTransactions = cached.inventoryTransactions || [];
         Store.itemSettings = cached.itemSettings || [];
         Store.dataLoadedAt = new Date(cached.ts);
+        applyInventoryWatch();
         prepareSalesData();
         return;
       }
@@ -326,12 +327,24 @@ async function loadAllData(force = false) {
   Store.inventoryTransactions = inventoryTransactions;
   Store.itemSettings = itemSettings;
   Store.dataLoadedAt = new Date();
+  applyInventoryWatch();
   prepareSalesData();
   try {
     localStorage.setItem(cacheKey, JSON.stringify({
       ts: Store.dataLoadedAt.getTime(), sales, inventory, inventoryHistory, inventoryTransactions, itemSettings
     }));
   } catch (e) {}
+}
+
+// ---------- 재고 관리 대상 품목만 남기기 ----------
+function applyInventoryWatch() {
+  const codes = APP_CONFIG.inventoryWatchCodes || [];
+  if (!codes.length) return;
+  const set = new Set(codes);
+  Store.inventory = (Store.inventory || []).filter(r => set.has(r.item_code));
+  const names = new Set(Store.inventory.map(r => r.item_name));
+  Store.inventoryHistory = (Store.inventoryHistory || []).filter(r => names.has(r.item_name));
+  Store.inventoryTransactions = (Store.inventoryTransactions || []).filter(r => !r.item_name || names.has(r.item_name));
 }
 
 // ---------- 매출 데이터 가공 ----------

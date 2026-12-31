@@ -254,6 +254,8 @@ function parseInventorySheet(ws, snapshotDate) {
 
 const _LINE_CODE_RULES = (APP_CONFIG.codeLineRules || []).map(r => ({ re: new RegExp(r.pattern), line: r.line }));
 function classifyLineByCode(code, itemName) {
+  const g = (APP_CONFIG.inventoryWatchGroups || {})[code];
+  if (g) return g;
   for (const r of _LINE_CODE_RULES) if (r.re.test(code || "")) return r.line;
   const byName = classifyLineCategory(itemName, null);
   return byName || "기타";
@@ -289,12 +291,13 @@ function inferSnapshotDate(...names) {
 function parseErpInventoryWorkbook(wb, fileName) {
   const skipRe = APP_CONFIG.inventorySkipCodePattern ? new RegExp(APP_CONFIG.inventorySkipCodePattern) : null;
   const includeRe = APP_CONFIG.inventoryIncludeCodePattern ? new RegExp(APP_CONFIG.inventoryIncludeCodePattern) : null;
+  const watchSet = new Set(APP_CONFIG.inventoryWatchCodes || []);
   for (const sheetName of wb.SheetNames) {
     const arr = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: null });
     let hIdx = -1, col = {};
     for (let i = 0; i < Math.min(arr.length, 15); i++) {
       const hdr = (arr[i] || []).map(cleanText);
-      if (hdr.includes("품번") && hdr.includes("품명") && hdr.includes("기말재고")) {
+      if (hdr.includes("품번") && hdr.includes("품명") && (hdr.includes("기말재고") || hdr.includes("합계"))) {
         hIdx = i;
         hdr.forEach((h, j) => { if (h && col[h] === undefined) col[h] = j; });
         break;
@@ -312,12 +315,14 @@ function parseErpInventoryWorkbook(wb, fileName) {
       const name = cleanText(get(r, "품명"));
       if (!code || !name) { skipped++; continue; }
       if (skipRe && skipRe.test(code)) { skipped++; continue; }
-      if (includeRe && !includeRe.test(code)) { excluded++; continue; }
+      if (watchSet.size) { if (!watchSet.has(code)) { excluded++; continue; } }
+      else if (includeRe && !includeRe.test(code)) { excluded++; continue; }
       const opening = toNum(get(r, "기초재고")) || 0;
       const inQ = toNum(get(r, "입고")) || 0;
       const outQ = toNum(get(r, "출고")) || 0;
-      const closing = toNum(get(r, "기말재고")) || 0;
-      if (APP_CONFIG.inventorySkipDormant && !opening && !inQ && !outQ && !closing) { dormant++; continue; }
+      // 기말재고 열이 없는 창고별 재고현황(합계 열) 형식도 지원
+      const closing = toNum(get(r, col["기말재고"] !== undefined ? "기말재고" : "합계")) || 0;
+      if (!watchSet.size && APP_CONFIG.inventorySkipDormant && !opening && !inQ && !outQ && !closing) { dormant++; continue; }
       raw.push({
         code, name, spec: cleanText(get(r, "규격")) || null, unit: cleanText(get(r, "재고단위")).toUpperCase() || null,
         opening, inQ, outQ, closing, safety: toNum(get(r, "안전재고"))
@@ -351,7 +356,7 @@ async function handleErpInventoryUpload(file, logId) {
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type: "array", cellDates: true });
     const parsed = parseErpInventoryWorkbook(wb, file.name);
-    if (!parsed) { logTo(logId, "오류: '품번 / 품명 / 기말재고' 헤더가 있는 시트를 찾을 수 없습니다."); return; }
+    if (!parsed) { logTo(logId, "오류: '품번 / 품명 / 기말재고(또는 합계)' 헤더가 있는 시트를 찾을 수 없습니다."); return; }
     const { sheetName, snapshotDate, rows } = parsed;
     logTo(logId, `시트 '${sheetName}' · 기준일 ${snapshotDate}`);
     logTo(logId, `품목 ${rows.length}개 반영 (${parsed.excluded ? `대상 외 품번 ${parsed.excluded}개, ` : ""}비재고·합계행 ${parsed.skipped}개, 움직임 없는 품목 ${parsed.dormant}개 제외${parsed.dupNames ? `, 품명 중복 ${parsed.dupNames}건은 품번을 붙여 구분` : ""})`);
